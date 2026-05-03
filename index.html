@@ -1,0 +1,577 @@
+import React, { useState, useEffect } from 'react';
+
+export default function App() {
+  // 1. 양도가액 상태
+  const [sellDate, setSellDate] = useState('');
+  const [sellQuantity, setSellQuantity] = useState('');
+  const [sellPriceUSD, setSellPriceUSD] = useState('');
+  const [sellRate, setSellRate] = useState('');
+
+  // 2. 취득가액 상태 (배열 형태로 복수 관리)
+  const [acquisitions, setAcquisitions] = useState([
+    { id: Date.now(), date: '', mode: 'calc', qty: '', priceUSD: '', grossUSD: '', rate: '' }
+  ]);
+
+  // 3. 양도비용 상태
+  const [costDate, setCostDate] = useState('');
+  const [commissionUSD, setCommissionUSD] = useState('');
+  const [costRate, setCostRate] = useState('');
+
+  // 4. 결과 상태
+  const [results, setResults] = useState({
+    sellValueKRW: 0,
+    acqValueKRW: 0,
+    costKRW: 0,
+    capitalGain: 0,
+    taxableAmount: 0,
+    totalTax: 0,
+  });
+
+  // 수량 검증 상태
+  const [qtyStatus, setQtyStatus] = useState({ isMismatch: false, hasManual: false, totalAcqQty: 0 });
+
+  // 유틸: 콤마 포맷터 및 숫자 입력 핸들러
+  const formatKRW = (num) => Math.round(num).toLocaleString('ko-KR') + '원';
+  const formatUSD = (num) => '$' + Number(num).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  
+  const formatValue = (val) => {
+    if (!val) return '';
+    const parts = val.toString().split('.');
+    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return parts.join('.');
+  };
+
+  const handleNumInput = (setter) => (e) => {
+    const val = e.target.value.replace(/,/g, '');
+    if (/^\d*\.?\d*$/.test(val)) {
+      setter(val);
+    }
+  };
+
+  // 실시간 계산
+  useEffect(() => {
+    const sq = parseFloat(sellQuantity) || 0;
+    const sp = parseFloat(sellPriceUSD) || 0;
+    const sr = parseFloat(sellRate) || 0;
+    const totalSell = sq * sp * sr;
+
+    let totalAcq = 0;
+    let sumAcqQty = 0;
+    let manualPresent = false;
+
+    acquisitions.forEach(acq => {
+      const rate = parseFloat(acq.rate) || 0;
+      if (acq.mode === 'calc') {
+        const q = parseFloat(acq.qty) || 0;
+        const p = parseFloat(acq.priceUSD) || 0;
+        totalAcq += q * p * rate;
+        sumAcqQty += q;
+      } else {
+        const gross = parseFloat(acq.grossUSD) || 0;
+        totalAcq += gross * rate;
+        manualPresent = true;
+      }
+    });
+
+    const comm = parseFloat(commissionUSD) || 0;
+    const cr = parseFloat(costRate) || 0;
+    const totalCost = comm * cr;
+
+    const gain = totalSell - totalAcq - totalCost;
+    const taxable = Math.max(0, gain - 2500000);
+    const tax = taxable * 0.22;
+
+    setResults({
+      sellValueKRW: totalSell,
+      acqValueKRW: totalAcq,
+      costKRW: totalCost,
+      capitalGain: gain,
+      taxableAmount: taxable,
+      totalTax: tax,
+    });
+
+    // 수량 검증 로직
+    setQtyStatus({
+      isMismatch: sq > 0 && sumAcqQty > 0 && sq !== sumAcqQty && !manualPresent,
+      hasManual: manualPresent,
+      totalAcqQty: sumAcqQty
+    });
+
+  }, [sellQuantity, sellPriceUSD, sellRate, acquisitions, commissionUSD, costRate]);
+
+  // 취득가액 핸들러
+  const addAcquisition = () => {
+    setAcquisitions([...acquisitions, { id: Date.now(), date: '', mode: 'calc', qty: '', priceUSD: '', grossUSD: '', rate: '' }]);
+  };
+
+  const removeAcquisition = (id) => {
+    if (acquisitions.length === 1) return;
+    setAcquisitions(acquisitions.filter(a => a.id !== id));
+  };
+
+  const updateAcquisition = (id, field, value) => {
+    if (field !== 'date' && field !== 'mode') value = value.replace(/,/g, '');
+    if (field !== 'date' && field !== 'mode' && !/^\d*\.?\d*$/.test(value)) return;
+    setAcquisitions(acquisitions.map(a => a.id === id ? { ...a, [field]: value } : a));
+  };
+
+  // PDF 출력 (window.print 활용)
+  const handlePrintPDF = () => {
+    alert("인쇄 창이 열리면 대상(프린터)을 'PDF로 저장'으로 변경하여 저장해 주세요.");
+    window.print();
+  };
+
+  // 공통 인풋 컴포넌트
+  const NumberInput = ({ value, onChange, placeholder, prefix, suffix, warning }) => (
+    <div className="relative flex items-center">
+      {prefix && <span className={`absolute left-3 font-bold ${warning ? 'text-[#D02860]' : 'text-gray-500'}`}>{prefix}</span>}
+      <input
+        type="text"
+        value={formatValue(value)}
+        onChange={onChange}
+        placeholder={placeholder}
+        className={`w-full py-2 text-sm border rounded-[8px] outline-none transition-colors
+          ${prefix ? 'pl-8' : 'px-3'} 
+          ${suffix ? 'pr-8' : 'px-3'}
+          ${warning ? 'border-[#ffcccc] bg-[#fffcfc] focus:ring-2 focus:ring-[#D02860]' : 'border-gray-300 focus:ring-2 focus:ring-[#00DC64]'}
+        `}
+      />
+      {suffix && <span className={`absolute right-3 font-bold ${warning ? 'text-[#D02860]' : 'text-gray-500'}`}>{suffix}</span>}
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-[#f8f9fa] py-10 px-4 print:bg-white print:py-0 print:px-0" style={{ fontFamily: "'Pretendard', sans-serif" }}>
+      <style>
+        {`
+          @import url("https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css");
+          input[type="date"]::-webkit-calendar-picker-indicator { cursor: pointer; }
+          
+          /* 프린트 전용 스타일: 입력 폼 숨기고 결과 리포트만 A4 형태로 노출 */
+          @media print {
+            body * { visibility: hidden; }
+            .print-area, .print-area * { visibility: visible; }
+            .print-area { position: absolute; left: 0; top: 0; width: 100%; padding: 20px; }
+            .no-print { display: none !important; }
+            .print-card { border: none !important; box-shadow: none !important; padding: 0 !important; }
+            table { width: 100%; border-collapse: collapse; margin-top: 10px; margin-bottom: 20px; font-size: 12px; }
+            th, td { border: 1px solid #ddd; padding: 10px; text-align: right; }
+            th { background-color: #f8f9fa !important; -webkit-print-color-adjust: exact; text-align: center; }
+            .print-highlight { background-color: #e6fcf0 !important; -webkit-print-color-adjust: exact; color: #D02860 !important; font-weight: bold; }
+          }
+        `}
+      </style>
+
+      <div className="max-w-4xl mx-auto space-y-6">
+        
+        {/* 헤더 및 유의사항 (화면 전용) */}
+        <div className="no-print space-y-6">
+          <div className="bg-white rounded-[20px] shadow-sm border border-gray-100 p-8">
+            <h1 className="text-3xl font-bold text-gray-800 flex items-center gap-3 mb-2">
+              <span className="text-[#00DC64]">✅</span> 주식보상 양도소득세 계산기
+            </h1>
+            <p className="text-gray-500 mb-6">입력하신 데이터를 기반으로 예상 납부 세액을 산출합니다.</p>
+            
+            <div className="flex flex-wrap gap-3">
+              <a href="https://connect.navercorp.com/board/view/1639803" target="_blank" rel="noreferrer" 
+                 className="inline-flex items-center gap-2 bg-[#f8f9fa] border border-gray-200 text-gray-700 px-4 py-2 rounded-[12px] text-sm font-bold hover:bg-gray-100 transition-colors">
+                <span>🔗</span> 회사 공지사항 원문 보기
+              </a>
+              <a href="https://www.smbs.co.kr/ExRate/TodayExRate.jsp" target="_blank" rel="noreferrer"
+                 className="inline-flex items-center gap-2 bg-[#e6fcf0] border border-[#00DC64] text-[#00DC64] px-4 py-2 rounded-[12px] text-sm font-bold hover:bg-green-50 transition-colors">
+                <span>📈</span> 기준환율 조회 (서울외국환중개)
+              </a>
+            </div>
+          </div>
+
+          <div className="bg-[#fff0f0] border border-[#ffcccc] rounded-[16px] p-6 shadow-sm">
+            <h3 className="text-[#d9534f] font-bold text-lg mb-3 flex items-center gap-2">
+              🚨 주요 유의사항 및 신고 기한
+            </h3>
+            <ul className="list-disc pl-5 space-y-2 text-sm text-gray-800">
+              <li><strong>신고 기한 및 장소:</strong> <strong className="text-[#D02860]">2026년 5월 1일 ~ 6월 1일까지 국세청 홈택스</strong>를 통해 직접 신고 및 납부하셔야 합니다.</li>
+              <li><strong>양도손익 250만 원 이하 신고 의무:</strong> 납부할 세액이 '0원'이더라도 기한 내에 홈택스 신고는 <strong className="text-[#D02860]">필수</strong>입니다.</li>
+              <li><strong>양도비용 제외 항목:</strong> 증권사에 납부한 <strong>위탁매매수수료(Commission)만 인정</strong>되며, <strong className="text-[#D02860]">Wire Fee($40 등)는 절대 포함하지 마세요.</strong></li>
+            </ul>
+          </div>
+
+          {/* 1. 양도가액 */}
+          <div className="bg-white rounded-[20px] shadow-sm border border-gray-100 p-8">
+            <h2 className="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2">
+              <span className="w-7 h-7 rounded-full bg-[#00DC64] text-white flex items-center justify-center text-sm">1</span>
+              양도가액 (매도 정보)
+            </h2>
+            
+            {/* 세련되게 개편된 양도가액 안내 문구 */}
+            <div className="no-print mb-6 bg-gray-50 rounded-[12px] p-4 border border-gray-200 flex gap-3">
+              <div className="shrink-0 bg-white border border-gray-200 w-7 h-7 rounded-full flex items-center justify-center text-sm shadow-sm">
+                🔎
+              </div>
+              <div className="text-[13px] text-gray-600 space-y-3 w-full">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-bold text-gray-700">확인 경로:</span>
+                  <span>Shareworks</span>
+                  <span className="text-gray-400 text-[10px]">▶</span>
+                  <span>Documents</span>
+                  <span className="text-gray-400 text-[10px]">▶</span>
+                  <span className="px-2 py-0.5 bg-[#e6fcf0] border border-[#00DC64]/30 rounded-[6px] font-bold text-[#00DC64]">Consolidated Confirm</span>
+                </div>
+                <div className="bg-white p-2.5 rounded-[8px] border border-gray-100 shadow-sm flex items-start gap-2">
+                  <span className="text-[#00DC64] shrink-0 mt-0.5">💡</span>
+                  <p className="leading-relaxed">
+                    문서 내 <span className="font-bold text-gray-700 bg-gray-100 px-1.5 py-0.5 rounded border border-gray-200">Rpt Price to NASDAQ</span> 또는 <span className="font-bold text-gray-700 bg-gray-100 px-1.5 py-0.5 rounded border border-gray-200">FMV @ Exercise</span> 값을 <strong>매도 단가</strong>로 입력해 주세요.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+              <div className="md:col-span-3">
+                <label className="block text-xs font-semibold text-gray-600 mb-1">결제일 (Settlement Date)</label>
+                <input type="date" value={sellDate} onChange={e => setSellDate(e.target.value)} className="w-full px-3 py-2 text-sm border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-[#00DC64] outline-none" />
+              </div>
+              <div className="md:col-span-3">
+                <label className="block text-xs font-semibold text-gray-600 mb-1">매도 수량</label>
+                <NumberInput value={sellQuantity} onChange={handleNumInput(setSellQuantity)} suffix="주" placeholder="예: 100" />
+              </div>
+              <div className="md:col-span-3">
+                <label className="block text-xs font-semibold text-gray-600 mb-1">매도 단가</label>
+                <NumberInput value={sellPriceUSD} onChange={handleNumInput(setSellPriceUSD)} prefix="$" placeholder="예: 50.00" />
+              </div>
+              <div className="md:col-span-3">
+                <label className="block text-xs font-semibold text-[#D02860] mb-1">결제일 환율</label>
+                <NumberInput value={sellRate} onChange={handleNumInput(setSellRate)} suffix="원" placeholder="예: 1382.30" warning />
+              </div>
+            </div>
+          </div>
+
+          {/* 2. 취득가액 */}
+          <div className="bg-white rounded-[20px] shadow-sm border border-gray-100 p-8">
+            <div className="flex justify-between items-center mb-4">
+              <h2 className="text-xl font-bold text-gray-800 flex items-center gap-2">
+                <span className="w-7 h-7 rounded-full bg-[#00DC64] text-white flex items-center justify-center text-sm">2</span>
+                취득가액 (지급/행사 정보 복수 입력)
+              </h2>
+              <button onClick={addAcquisition} className="no-print text-xs bg-white border border-gray-300 text-gray-700 px-3 py-1.5 rounded-[6px] hover:bg-gray-50 font-bold transition-colors">
+                + 내역 추가
+              </button>
+            </div>
+
+            {/* 세련되게 개편된 취득가액 안내 문구 */}
+            <div className="no-print mb-6 bg-gray-50 rounded-[12px] p-4 border border-gray-200 flex gap-3">
+              <div className="shrink-0 bg-white border border-gray-200 w-7 h-7 rounded-full flex items-center justify-center text-sm shadow-sm">
+                🔎
+              </div>
+              <div className="text-[13px] text-gray-600 space-y-3 w-full">
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-bold text-gray-700 w-24">RSU 경로:</span>
+                    <span>Shareworks</span>
+                    <span className="text-gray-400 text-[10px]">▶</span>
+                    <span className="px-2 py-0.5 bg-[#e6fcf0] border border-[#00DC64]/30 rounded-[6px] font-bold text-[#00DC64]">Release Confirm</span>
+                    <span className="text-gray-500">(또는 Activity ▶ Reports 내역)</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-bold text-gray-700 w-24">스톡옵션 경로:</span>
+                    <span>Shareworks</span>
+                    <span className="text-gray-400 text-[10px]">▶</span>
+                    <span className="px-2 py-0.5 bg-[#e6fcf0] border border-[#00DC64]/30 rounded-[6px] font-bold text-[#00DC64]">Consolidated Confirm</span>
+                    <span className="text-gray-500">상단 Exercise Confirmation 내역</span>
+                  </div>
+                </div>
+                <div className="bg-white p-2.5 rounded-[8px] border border-gray-100 shadow-sm flex items-start gap-2">
+                  <span className="text-[#00DC64] shrink-0 mt-0.5">💡</span>
+                  <p className="leading-relaxed">
+                    문서 내 <span className="font-bold text-gray-700 bg-gray-100 px-1.5 py-0.5 rounded border border-gray-200">Taxable Compensation</span> 또는 <span className="font-bold text-gray-700 bg-gray-100 px-1.5 py-0.5 rounded border border-gray-200">Gross Release Value</span> 달러 총액을 찾아 <strong>[과세소득 직접입력]</strong> 모드로 입력하시면 훨씬 편리합니다.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              {acquisitions.map((acq, index) => (
+                <div key={acq.id} className="relative p-5 border border-gray-200 rounded-[12px] bg-gray-50 flex flex-col gap-4">
+                  {acquisitions.length > 1 && (
+                    <button onClick={() => removeAcquisition(acq.id)} className="absolute top-3 right-3 text-gray-400 hover:text-red-500 font-bold text-lg leading-none">×</button>
+                  )}
+                  
+                  <div className="flex flex-wrap items-center gap-4 border-b border-gray-200 pb-3">
+                    <span className="font-bold text-sm text-gray-700">내역 #{index + 1}</span>
+                    <div className="flex items-center gap-2 bg-white border border-gray-300 p-1 rounded-[8px]">
+                      <button onClick={() => updateAcquisition(acq.id, 'mode', 'calc')} className={`text-xs px-3 py-1.5 rounded-[6px] font-bold transition-colors ${acq.mode === 'calc' ? 'bg-[#00DC64] text-white' : 'text-gray-500 hover:bg-gray-100'}`}>수량×단가 계산</button>
+                      <button onClick={() => updateAcquisition(acq.id, 'mode', 'manual')} className={`text-xs px-3 py-1.5 rounded-[6px] font-bold transition-colors ${acq.mode === 'manual' ? 'bg-[#00DC64] text-white' : 'text-gray-500 hover:bg-gray-100'}`}>과세소득 직접입력</button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+                    <div className="md:col-span-4">
+                      <label className="block text-xs font-semibold text-gray-600 mb-1">지급/행사일 (Release/Exercise Date)</label>
+                      <input type="date" value={acq.date} onChange={e => updateAcquisition(acq.id, 'date', e.target.value)} className="w-full px-3 py-2 text-sm border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-[#00DC64] outline-none" />
+                    </div>
+
+                    {acq.mode === 'calc' ? (
+                      <>
+                        <div className="md:col-span-3">
+                          <label className="block text-xs font-semibold text-gray-600 mb-1">수량</label>
+                          <NumberInput value={acq.qty} onChange={e => updateAcquisition(acq.id, 'qty', e.target.value)} suffix="주" />
+                        </div>
+                        <div className="md:col-span-2">
+                          <label className="block text-xs font-semibold text-gray-600 mb-1">단가</label>
+                          <NumberInput value={acq.priceUSD} onChange={e => updateAcquisition(acq.id, 'priceUSD', e.target.value)} prefix="$" />
+                        </div>
+                      </>
+                    ) : (
+                      <div className="md:col-span-5">
+                        <label className="block text-xs font-semibold text-gray-600 mb-1">과세대상 소득 (Taxable Comp / Gross Value)</label>
+                        <NumberInput value={acq.grossUSD} onChange={e => updateAcquisition(acq.id, 'grossUSD', e.target.value)} prefix="$" placeholder="예: 1975.80" />
+                      </div>
+                    )}
+
+                    <div className="md:col-span-3">
+                      <label className="block text-xs font-semibold text-[#D02860] mb-1">지급/행사일 환율</label>
+                      <NumberInput value={acq.rate} onChange={e => updateAcquisition(acq.id, 'rate', e.target.value)} suffix="원" warning />
+                    </div>
+                  </div>
+                </div>
+              ))}
+              
+              {/* 수량 검증 알림 영역 */}
+              {qtyStatus.isMismatch && (
+                <div className="p-3 bg-red-50 border border-red-200 rounded-[8px] text-sm text-[#d9534f] font-bold flex items-center gap-2">
+                  <span>⚠️</span> 양도 매도수량({formatValue(sellQuantity)}주)과 취득 수량 합계({formatValue(qtyStatus.totalAcqQty)}주)가 일치하지 않습니다. 누락된 내역이 없는지 확인해 주세요.
+                </div>
+              )}
+              {qtyStatus.hasManual && (
+                <div className="p-3 bg-blue-50 border border-blue-200 rounded-[8px] text-sm text-blue-700 font-bold flex items-center gap-2">
+                  <span>💡</span> [과세소득 직접입력] 모드가 포함되어 있습니다. 해당 금액이 매도하신 총 수량과 일치하는 금액인지 꼭 크로스체크해 주세요.
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 3. 양도비용 */}
+          <div className="bg-white rounded-[20px] shadow-sm border border-gray-100 p-8">
+            <h2 className="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2">
+              <span className="w-7 h-7 rounded-full bg-gray-400 text-white flex items-center justify-center text-sm">3</span>
+              양도비용 (수수료)
+            </h2>
+            
+            {/* 세련되게 개편된 양도비용 안내 문구 */}
+            <div className="no-print mb-6 bg-gray-50 rounded-[12px] p-4 border border-gray-200 flex gap-3">
+              <div className="shrink-0 bg-white border border-gray-200 w-7 h-7 rounded-full flex items-center justify-center text-sm shadow-sm">
+                🔎
+              </div>
+              <div className="text-[13px] text-gray-600 space-y-3 w-full">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-bold text-gray-700">확인 경로:</span>
+                  <span className="px-2 py-0.5 bg-[#e6fcf0] border border-[#00DC64]/30 rounded-[6px] font-bold text-[#00DC64]">Consolidated Confirm</span>
+                </div>
+                <div className="bg-white p-2.5 rounded-[8px] border border-[#ffcccc] shadow-sm flex items-start gap-2">
+                  <span className="text-[#d9534f] shrink-0 mt-0.5">⚠️</span>
+                  <p className="leading-relaxed text-gray-700">
+                    문서 내 <span className="font-bold text-gray-800 bg-gray-100 px-1.5 py-0.5 rounded border border-gray-200">Commission</span> (위탁매매수수료) 항목의 달러 금액을 기재합니다.<br/>
+                    <strong className="text-[#d9534f]">단, 은행 송금 수수료인 Wire fee ($40 등)는 절대 포함하지 마세요.</strong>
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+              <div className="md:col-span-4">
+                <label className="block text-xs font-semibold text-gray-600 mb-1">수수료 발생일 (결제일)</label>
+                <input type="date" value={costDate} onChange={e => setCostDate(e.target.value)} className="w-full px-3 py-2 text-sm border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-[#00DC64] outline-none" />
+              </div>
+              <div className="md:col-span-4">
+                <label className="block text-xs font-semibold text-gray-600 mb-1">증권사 수수료 (Commission)</label>
+                <NumberInput value={commissionUSD} onChange={handleNumInput(setCommissionUSD)} prefix="$" placeholder="예: 29.41" />
+              </div>
+              <div className="md:col-span-4">
+                <label className="block text-xs font-semibold text-[#D02860] mb-1">결제일 환율</label>
+                <NumberInput value={costRate} onChange={handleNumInput(setCostRate)} suffix="원" warning />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* 4. 산출 결과 및 PDF 리포트 영역 (프린트 시 여기만 출력됨) */}
+        <div className="print-area">
+          <div className="bg-white rounded-[20px] shadow-lg border-2 border-[#00DC64] print-card p-8 relative overflow-hidden">
+            <div className="no-print absolute top-0 right-0 w-32 h-32 bg-[#00DC64] opacity-5 rounded-bl-full pointer-events-none"></div>
+            
+            <div className="flex justify-between items-end mb-6 border-b pb-4 border-gray-200">
+              <div>
+                <h2 className="text-2xl font-bold text-gray-800">최종 산출 결과 리포트</h2>
+                <p className="text-sm text-gray-500 mt-1">작성하신 데이터를 기반으로 산출된 홈택스 신고용 참고 자료입니다.</p>
+              </div>
+              <button 
+                onClick={handlePrintPDF}
+                className="no-print bg-[#00DC64] text-white px-5 py-2.5 rounded-[12px] font-bold shadow-sm hover:bg-green-600 transition-colors flex items-center gap-2"
+              >
+                <span>🖨️</span> PDF 리포트 인쇄 / 저장
+              </button>
+            </div>
+
+            {/* 프린트용 상세 테이블 내역 (화면에도 노출됨) */}
+            <div className="space-y-6 text-gray-800">
+              
+              <div>
+                <h3 className="text-base font-bold mb-2 border-l-4 border-[#00DC64] pl-2">1. 양도가액 내역</h3>
+                <table className="w-full text-sm border-collapse">
+                  <thead>
+                    <tr className="bg-gray-50">
+                      <th className="border p-2">결제일자</th>
+                      <th className="border p-2">매도수량</th>
+                      <th className="border p-2">매도단가</th>
+                      <th className="border p-2">환율</th>
+                      <th className="border p-2">양도가액 (KRW)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td className="border p-2 text-center">{sellDate || '-'}</td>
+                      <td className="border p-2 text-right">{formatValue(sellQuantity)}주</td>
+                      <td className="border p-2 text-right">{formatUSD(sellPriceUSD)}</td>
+                      <td className="border p-2 text-right">{formatValue(sellRate)}원</td>
+                      <td className="border p-2 text-right font-bold">{formatKRW(results.sellValueKRW)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div>
+                <h3 className="text-base font-bold mb-2 border-l-4 border-[#00DC64] pl-2">2. 취득가액 내역 (총 {acquisitions.length}건)</h3>
+                <table className="w-full text-sm border-collapse">
+                  <thead>
+                    <tr className="bg-gray-50">
+                      <th className="border p-2">지급/행사일자</th>
+                      <th className="border p-2">산출방식</th>
+                      <th className="border p-2">상세내역 (수량/금액)</th>
+                      <th className="border p-2">환율</th>
+                      <th className="border p-2">취득가액 (KRW)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {acquisitions.map(a => {
+                      const r = parseFloat(a.rate) || 0;
+                      let detail = '';
+                      let rowTotal = 0;
+                      if (a.mode === 'calc') {
+                        const q = parseFloat(a.qty) || 0;
+                        const p = parseFloat(a.priceUSD) || 0;
+                        detail = `${formatValue(a.qty)}주 × ${formatUSD(p)}`;
+                        rowTotal = q * p * r;
+                      } else {
+                        const g = parseFloat(a.grossUSD) || 0;
+                        detail = `총액 ${formatUSD(g)}`;
+                        rowTotal = g * r;
+                      }
+                      return (
+                        <tr key={a.id}>
+                          <td className="border p-2 text-center">{a.date || '-'}</td>
+                          <td className="border p-2 text-center">{a.mode === 'calc' ? '수량×단가' : '직접입력'}</td>
+                          <td className="border p-2 text-right">{detail}</td>
+                          <td className="border p-2 text-right">{formatValue(a.rate)}원</td>
+                          <td className="border p-2 text-right">{formatKRW(rowTotal)}</td>
+                        </tr>
+                      )
+                    })}
+                    <tr>
+                      <td colSpan="4" className="border p-2 text-center font-bold bg-gray-50">취득가액 총합계</td>
+                      <td className="border p-2 text-right font-bold text-[#00DC64]">{formatKRW(results.acqValueKRW)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div>
+                <h3 className="text-base font-bold mb-2 border-l-4 border-[#00DC64] pl-2">3. 양도비용 내역</h3>
+                <table className="w-full text-sm border-collapse">
+                  <thead>
+                    <tr className="bg-gray-50">
+                      <th className="border p-2">결제일자</th>
+                      <th className="border p-2">수수료금액</th>
+                      <th className="border p-2">환율</th>
+                      <th className="border p-2">양도비용 (KRW)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td className="border p-2 text-center">{costDate || '-'}</td>
+                      <td className="border p-2 text-right">{formatUSD(commissionUSD)}</td>
+                      <td className="border p-2 text-right">{formatValue(costRate)}원</td>
+                      <td className="border p-2 text-right font-bold">{formatKRW(results.costKRW)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              {/* 요약 결괏값 */}
+              <div className="mt-8 border-t-2 border-gray-800 pt-4">
+                <div className="flex justify-between items-center p-3">
+                  <span className="font-bold text-gray-800">양도차익 (① 양도가액 - ② 취득가액 - ③ 양도비용)</span>
+                  <span className={`font-bold text-lg ${results.capitalGain > 0 ? 'text-[#d9534f]' : 'text-gray-800'}`}>
+                    {formatKRW(results.capitalGain)}
+                  </span>
+                </div>
+                <div className="flex justify-between items-center p-3 text-sm text-gray-600 border-b border-gray-200">
+                  <span>기본공제 (연 1회 고정)</span>
+                  <span>- 2,500,000원</span>
+                </div>
+                
+                <div className="mt-4 p-6 bg-[#e6fcf0] rounded-[12px] flex justify-between items-center print-highlight border border-[#00DC64]">
+                  <div>
+                    <span className="block text-sm font-bold text-[#00DC64] mb-1">과세표준: {formatKRW(results.taxableAmount)}</span>
+                    <span className="text-xl font-bold text-gray-800">최종 예상 납부세액 (22%)</span>
+                  </div>
+                  <span className="text-3xl font-bold text-[#D02860]">{formatKRW(results.totalTax)}</span>
+                </div>
+              </div>
+
+              <div className="hidden print:block text-center mt-10 text-xs text-gray-400">
+                본 리포트는 홈택스 입력용 참고 자료입니다. 실제 부과되는 세금은 국세청 홈택스 시스템 산출 내역을 따릅니다.<br/>
+                출력 일시: {new Date().toLocaleString('ko-KR')}
+              </div>
+            </div>
+          </div>
+          
+          {/* 홈택스 신고 프로세스 가이드 */}
+          <div className="no-print mt-8 bg-white border border-gray-200 rounded-[20px] p-8 shadow-sm">
+            <h2 className="text-xl font-bold text-gray-800 border-b pb-3 mb-6">📝 홈택스 국세청 신고 프로세스 가이드</h2>
+            
+            <div className="space-y-6">
+              <div className="flex items-start gap-4">
+                <div className="w-8 h-8 rounded-full bg-[#00DC64] text-white flex items-center justify-center font-bold shrink-0">1</div>
+                <div>
+                  <h4 className="font-bold text-gray-800 mb-1">국세청 홈택스 접속 및 로그인</h4>
+                  <p className="text-sm text-gray-600">5월 1일 ~ 6월 1일 사이에 국세청 홈택스(hometax.go.kr)에 접속하여 공동/금융인증서 또는 간편인증으로 로그인합니다.</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-4">
+                <div className="w-8 h-8 rounded-full bg-[#00DC64] text-white flex items-center justify-center font-bold shrink-0">2</div>
+                <div>
+                  <h4 className="font-bold text-gray-800 mb-1">양도소득세 정기신고 메뉴 이동</h4>
+                  <p className="text-sm text-gray-600">상단 메뉴에서 <strong>[신고/납부] &gt; [세금신고] &gt; [양도소득세] &gt; [확정신고] &gt; [정기신고]</strong>를 차례대로 클릭합니다.</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-4">
+                <div className="w-8 h-8 rounded-full bg-[#00DC64] text-white flex items-center justify-center font-bold shrink-0">3</div>
+                <div>
+                  <h4 className="font-bold text-gray-800 mb-1">양도자산 선택 및 내역 입력</h4>
+                  <p className="text-sm text-gray-600">양도자산 종류를 <strong>[국외 주식]</strong>으로 선택합니다.<br/>위에서 계산된 '최종 산출 결과 리포트'의 <strong>① 양도가액, ② 취득가액, ③ 양도비용 원화(KRW) 합계액</strong>을 각 항목에 맞춰 입력합니다.</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-4">
+                <div className="w-8 h-8 rounded-full bg-[#D02860] text-white flex items-center justify-center font-bold shrink-0">4</div>
+                <div>
+                  <h4 className="font-bold text-gray-800 mb-1">증빙 서류 첨부 및 최종 제출 (중요)</h4>
+                  <p className="text-sm text-gray-600">세액이 자동으로 검증되면, Shareworks에서 다운받은 <strong>Consolidated Confirm 및 Release Confirm PDF 파일</strong>을 부속서류로 첨부한 후 최종 제출을 완료합니다.</p>
+                  <p className="text-xs text-[#D02860] font-bold mt-2">※ 양도손익 합산 250만 원 이하로 납부할 세금이 '0원'으로 나오더라도 제출(신고)은 반드시 완료하셔야 합니다.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
